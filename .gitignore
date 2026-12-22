@@ -1,0 +1,28 @@
+# Entorno y secretos
+.venv/
+.env
+.env.*
+!.env.example
+
+# Cachés de Python y herramientas
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.ruff_cache/
+
+# Datos locales
+data/
+*.db
+*.sqlite
+*.sqlite3
+*.db-*
+*.log
+
+# Compilación
+build/
+dist/
+*.egg-info/
+
+# Sistema operativo
+Thumbs.db
+.DS_Store

@@ -1,0 +1,29 @@
+[project]
+name = "asistente-ia-desktop"
+version = "0.1.0"
+description = "Proyecto personal para el desarrollo de un asistente virtual para escritorio usando Python y ollama"
+readme = "README.md"
+authors = [
+    { name = "Jerónimo Orozco Urrego", email = "110432636+Darkkthrax@users.noreply.github.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "ollama>=0.6.5",
+    "pyside6>=6.12.1",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=2.5.0",
+    "pre-commit>=4.7.0",
+    "ruff>=0.17.8",
+]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+strict = true
