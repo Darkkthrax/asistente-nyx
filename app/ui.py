@@ -1,18 +1,40 @@
+import ctypes
 import sys
 import time
 from contextlib import closing
+from ctypes import wintypes
 from pathlib import Path
+from typing import Any
 
+import numpy as np
 import sounddevice as sd
 from llm import ask
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QByteArray, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QCloseEvent, QKeySequence, QMouseEvent, QPixmap, QShortcut
-from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+from stt import Recorder, transcribe
 from tools import TIMERS
 from voice import STEP_MS, mouth_frames, sentences, synthesize
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets" / "model"
 SIZE = 250
+
+# Atajo global Ctrl+Shift+Espacio (API de Windows)
+HOTKEY_ID = 1
+MIC_HOTKEY_ID = 2  # Ctrl+Alt+Espacio: iniciar y detener el micrófono
+MOD_ALT = 0x0001
+MAX_RECORDING_MS = 60_000
+WM_HOTKEY = 0x0312
+MOD_CONTROL, MOD_SHIFT, MOD_NOREPEAT = 0x0002, 0x0004, 0x4000
+VK_SPACE = 0x20
 
 
 class Worker(QThread):
@@ -66,6 +88,21 @@ class Worker(QThread):
             self.msleep(30)
 
 
+class Transcriber(QThread):
+    heard = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, audio: np.ndarray[Any, Any]) -> None:
+        super().__init__()
+        self.audio = audio
+
+    def run(self) -> None:
+        try:
+            self.heard.emit(transcribe(self.audio))
+        except Exception as error:
+            self.failed.emit(f"No pude transcribir: {error}")
+
+
 class Pet(QWidget):
     def __init__(self) -> None:
         super().__init__()
@@ -97,6 +134,16 @@ class Pet(QWidget):
         self.entry.setPlaceholderText("Escribe y presiona Enter (Esc para salir)")
         self.entry.returnPressed.connect(self.send)
 
+        self.recorder = Recorder()
+        self.transcriber: Transcriber | None = None
+        self.record_limit = QTimer(self, interval=MAX_RECORDING_MS)
+        self.record_limit.setSingleShot(True)
+        self.record_limit.timeout.connect(self.toggle_mic)
+
+        self.mic = QPushButton("🎤")
+        self.mic.setToolTip("Iniciar o detener el micrófono (Ctrl+Alt+Espacio)")
+        self.mic.clicked.connect(self.toggle_mic)
+
         self.countdown = QLabel()
         self.countdown.setStyleSheet(
             "background: #222; color: white; border-radius: 6px; padding: 4px 8px;"
@@ -108,7 +155,10 @@ class Pet(QWidget):
         layout.addWidget(self.bubble)
         layout.addWidget(self.avatar)
         layout.addWidget(self.countdown, alignment=Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.entry)
+        row = QHBoxLayout()
+        row.addWidget(self.entry)
+        row.addWidget(self.mic)
+        layout.addLayout(row)
         self.setFixedSize(320, 560)
         QShortcut(QKeySequence("Escape"), self).activated.connect(self.close)
 
@@ -125,10 +175,43 @@ class Pet(QWidget):
         self.timer_check.start()
 
         self.show_image("idle")
+        self.register_hotkey()
+
+    def register_hotkey(self) -> None:
+        modifiers = MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT
+        if not ctypes.windll.user32.RegisterHotKey(
+            int(self.winId()), HOTKEY_ID, modifiers, VK_SPACE
+        ):
+            print("No pude registrar Ctrl+Shift+Espacio: quizá otra aplicación ya lo usa.")
+        modifiers = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT
+        if not ctypes.windll.user32.RegisterHotKey(
+            int(self.winId()), MIC_HOTKEY_ID, modifiers, VK_SPACE
+        ):
+            print("No pude registrar Ctrl+Alt+Espacio: quizá otra aplicación ya lo usa.")
+
+    def summon(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        ctypes.windll.user32.SetForegroundWindow(int(self.winId()))
+        self.entry.setFocus()
+
+    def nativeEvent(
+        self, eventType: QByteArray | bytes | bytearray | memoryview, message: int
+    ) -> object:
+        if eventType == b"windows_generic_MSG":
+            msg = wintypes.MSG.from_address(int(message))
+            if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
+                self.summon()
+                return True, 0
+            if msg.message == WM_HOTKEY and msg.wParam == MIC_HOTKEY_ID:
+                self.toggle_mic()
+                return True, 0
+        return super().nativeEvent(eventType, message)
 
     def check_timers(self) -> None:
         now = time.monotonic()
-        if self.worker is None:
+        if self.worker is None and not self.recorder.recording:
             for item in sorted(TIMERS):
                 if item[0] <= now:
                     TIMERS.remove(item)
@@ -174,15 +257,69 @@ class Pet(QWidget):
         if not text:
             return
         self.entry.clear()
+        if self.recorder.recording:  # escribir cancela la grabación
+            self.stop_recording()
+        self.submit(text)
+
+    def submit(self, text: str) -> None:
         if self.worker is None:
             self.start_worker(text)
         else:
             self.pending = text  # si llegan varios, gana el último
-            self.worker.requestInterruption()
-            self.talk_timer.stop()
-            self.frames = []
-            self.bubble.hide()
+            self.interrupt()
             self.show_image("thinking")
+
+    def interrupt(self) -> None:
+        if self.worker is not None:
+            self.worker.requestInterruption()
+        self.talk_timer.stop()
+        self.frames = []
+        self.bubble.hide()
+
+    def status(self, message: str) -> None:
+        # Avisos del micrófono: se muestran aunque haya una respuesta cortándose
+        self.bubble.setText(message)
+        self.bubble.show()
+
+    def stop_recording(self) -> np.ndarray[Any, Any]:
+        self.record_limit.stop()
+        self.mic.setText("🎤")
+        return self.recorder.stop()
+
+    def toggle_mic(self) -> None:
+        if self.transcriber is not None:
+            return
+        if not self.recorder.recording:
+            self.pending = None
+            self.interrupt()  # que Nyx calle antes de escuchar
+            try:
+                self.recorder.start()
+            except sd.PortAudioError as error:
+                self.status(f"No pude abrir el micrófono: {error}")
+                return
+            self.record_limit.start()
+            self.mic.setText("⏹")
+            self.show_image("idle")
+            self.status("🎤 Te escucho… pulsa otra vez para enviar.")
+            return
+        self.transcriber = Transcriber(self.stop_recording())
+        self.transcriber.heard.connect(self.heard)
+        self.transcriber.failed.connect(self.status)
+        self.transcriber.finished.connect(self.transcribed)
+        self.status("Transcribiendo…")
+        self.transcriber.start()
+
+    def heard(self, text: str) -> None:
+        if not text:
+            self.status("No escuché nada.")
+            return
+        print(f"Tú (voz): {text}")
+        self.submit(text)
+
+    def transcribed(self) -> None:
+        if self.transcriber is not None:
+            self.transcriber.wait()
+        self.transcriber = None
 
     def start_worker(self, text: str, announcement: bool = False) -> None:
         self.reply = ""
@@ -195,20 +332,25 @@ class Pet(QWidget):
         self.worker.finished.connect(self.done)
         self.worker.start()
 
+    def muted(self) -> bool:
+        if self.worker is not None and self.worker.isInterruptionRequested():
+            return True
+        return self.pending is not None or self.recorder.recording
+
     def start_talking(self, frames: list[bool]) -> None:
-        if self.pending is not None:  # señal atrasada de la respuesta cortada
+        if self.muted():  # señal atrasada de la respuesta cortada
             return
         self.frames = frames
         self.talk_timer.start()
 
     def add_piece(self, piece: str) -> None:
-        if self.pending is not None:
+        if self.muted():
             return
         self.reply += piece
         self.show_text(self.reply)
 
     def show_text(self, text: str) -> None:
-        if self.pending is not None:
+        if self.muted():
             return
         self.bubble.setText(text)
         self.bubble.show()
@@ -225,8 +367,14 @@ class Pet(QWidget):
             self.start_worker(text)
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        ctypes.windll.user32.UnregisterHotKey(int(self.winId()), HOTKEY_ID)
+        ctypes.windll.user32.UnregisterHotKey(int(self.winId()), MIC_HOTKEY_ID)
         self.hide()
         self.pending = None
+        self.stop_recording()
+        if self.transcriber is not None:
+            self.transcriber.heard.disconnect()
+            self.transcriber.wait()
         if self.worker is not None:
             self.worker.requestInterruption()
             self.worker.wait()

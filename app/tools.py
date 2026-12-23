@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import quote_plus
 
 import psutil
+from steam import open_game
 
 # Solo se pueden abrir las aplicaciones lo que estén en este JSON.
 APPS_FILE = Path(__file__).resolve().parent.parent / "apps.json"
@@ -97,6 +98,14 @@ def search_web(query: str) -> str:
     return f"Abrí la búsqueda de «{query}»."
 
 
+def search_youtube(query: str) -> str:
+    """Busca un tema en YouTube y muestra los resultados, sin reproducir nada."""
+    if not query.strip():
+        return "Dime qué quieres buscar en YouTube."
+    webbrowser.open(f"https://www.youtube.com/results?search_query={quote_plus(query)}")
+    return f"Busqué «{query}» en YouTube."
+
+
 def set_timer(minutes: float, message: str = "Se acabó el tiempo.") -> str:
     """Programa un temporizador en minutos, con un mensaje de aviso."""
     seconds = float(minutes) * 60
@@ -124,6 +133,8 @@ TOOLS: dict[str, Callable[..., str]] = {
         open_app,
         open_site,
         search_web,
+        search_youtube,
+        open_game,
         set_timer,
         save_note,
     )
