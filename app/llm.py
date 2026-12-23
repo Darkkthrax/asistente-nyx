@@ -1,7 +1,9 @@
 from collections.abc import Iterator
+from typing import Any
 
 from memory import load_recent, save_exchange
 from ollama import chat
+from tools import TOOLS
 
 MODEL = "qwen3.5:4b"  # Este es el modelo Ollama que utilizará
 NAME = "Nyx"  # Puedes cambiar el nombre a tu gusto
@@ -24,24 +26,42 @@ SYSTEM = {
         "Si no sabes algo, lo dices.\n"
         f"Funcionas con el modelo {MODEL}, en el PC del usuario. "
         "Los mensajes anteriores son tu memoria. No puedes ver la pantalla. "
+        "Escribe horas y cifras con números, tal como las entregan las herramientas."
         "Responde en español, en pocas frases."
     ),
 }
 
+OPTIONS = {"temperature": 0.7, "top_p": 0.8, "presence_penalty": 1.5, "num_predict": 400}
+
 
 def ask(text: str) -> Iterator[str]:
-    messages = [SYSTEM, *load_recent(), {"role": "user", "content": text}]
+    messages: list[Any] = [SYSTEM, *load_recent(), {"role": "user", "content": text}]
     reply = ""
-    for chunk in chat(
-        model=MODEL,
-        messages=messages,
-        stream=True,
-        think=False,
-        options={"temperature": 0.7, "presence_penalty": 0},
-    ):
-        piece = chunk.message.content or ""
-        reply += piece
-        yield piece
+    for _ in range(3):
+        content = ""
+        calls: list[Any] = []
+        for chunk in chat(
+            model=MODEL,
+            messages=messages,
+            tools=list(TOOLS.values()),
+            stream=True,
+            think=False,
+            options=OPTIONS,
+        ):
+            piece = chunk.message.content or ""
+            content += piece
+            calls.extend(chunk.message.tool_calls or [])
+            if piece:
+                yield piece
+        reply += content
+        if not calls:
+            break
+        messages.append({"role": "assistant", "content": content, "tool_calls": calls})
+        for call in calls:
+            name = call.function.name
+            tool = TOOLS.get(name)
+            result = tool() if tool else "Herramienta no disponible."
+            messages.append({"role": "tool", "tool_name": name, "content": result})
     save_exchange(text, reply)
 
 
