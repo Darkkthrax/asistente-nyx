@@ -19,6 +19,7 @@ data/*
 *.sqlite3
 *.db-*
 *.log
+apps.json
 
 # Compilación
 build/

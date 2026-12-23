@@ -1,4 +1,5 @@
 import re
+import unicodedata
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,13 @@ def _model() -> Kokoro:
 
 def synthesize(text: str) -> tuple[Any, int] | None:
     """Convierte texto en audio. Devuelve None si no hay nada que leer."""
-    clean = re.sub(r"[*_`#«»⏰]", "", text).strip()
+    plain = re.sub(r"[*_`#«»]", "", text)
+    clean = "".join(
+        char
+        for char in plain
+        if char == "°"
+        or (unicodedata.category(char) not in {"So", "Sk"} and char not in "\ufe0f\u200d")
+    ).strip()
     if not clean:
         return None
     samples, rate = _model().create(clean, voice=VOICE, speed=1.0, lang=LANG)

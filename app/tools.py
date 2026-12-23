@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -10,17 +11,16 @@ from urllib.parse import quote_plus
 
 import psutil
 
+# Solo se pueden abrir las aplicaciones lo que estén en este JSON.
+APPS_FILE = Path(__file__).resolve().parent.parent / "apps.json"
+APPS: dict[str, str] = (
+    json.loads(APPS_FILE.read_text(encoding="utf-8")) if APPS_FILE.exists() else {}
+)
+
 NOTES = Path(__file__).resolve().parent.parent / "data" / "notas.md"
 TIMERS: list[tuple[float, str]] = []  # (momento en que termina, mensaje)
 
-# Solo se puede abrir lo que esté en estas listas. Añade aquí lo tuyo.
-APPS = {
-    "bloc de notas": "notepad.exe",
-    "calculadora": "calc.exe",
-    "explorador": "explorer.exe",
-    "paint": "mspaint.exe",
-    "vscode": "code",
-}
+
 SITES = {
     "github": "https://github.com",
     "youtube": "https://youtube.com",
@@ -70,13 +70,16 @@ def get_gpu_usage() -> str:
 
 
 def open_app(name: str) -> str:
-    """Abre una aplicación. Opciones: bloc de notas, calculadora, explorador, paint, vscode."""
+    """Abre una aplicación de APPS."""
     command = APPS.get(name.strip().lower())
     path = shutil.which(command) if command else None
     if path is None:
         return f"No puedo abrir «{name}»."
     os.startfile(path)
     return f"Abrí {name}."
+
+
+open_app.__doc__ = f"Abre una aplicación. Opciones: {', '.join(APPS)}."
 
 
 def open_site(name: str) -> str:
