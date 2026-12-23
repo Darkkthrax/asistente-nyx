@@ -1,10 +1,12 @@
 import sys
 from pathlib import Path
 
+import sounddevice as sd
 from llm import ask
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QCloseEvent, QKeySequence, QMouseEvent, QPixmap, QShortcut
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QVBoxLayout, QWidget
+from voice import STEP_MS, mouth_frames, sentences, synthesize
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets" / "model"
 SIZE = 250
@@ -13,17 +15,36 @@ SIZE = 250
 class Worker(QThread):
     piece = Signal(str)
     failed = Signal(str)
+    speaking = Signal(list)
 
     def __init__(self, text: str) -> None:
         super().__init__()
         self.text = text
 
     def run(self) -> None:
+        reply = ""
         try:
             for piece in ask(self.text):
+                reply += piece
                 self.piece.emit(piece)
         except Exception as error:
             self.failed.emit(str(error))
+            return
+        try:
+            self.speak(reply)
+        except Exception as error:
+            print(f"Error de voz: {error}")
+
+    def speak(self, text: str) -> None:
+        for sentence in sentences(text):
+            audio = synthesize(sentence)  # se prepara mientras suena la anterior
+            sd.wait()
+            if self.isInterruptionRequested():
+                return
+            if audio is not None:
+                self.speaking.emit(mouth_frames(*audio))
+                sd.play(*audio)
+        sd.wait()
 
 
 class Pet(QWidget):
@@ -64,9 +85,9 @@ class Pet(QWidget):
         self.setFixedSize(320, 560)
         QShortcut(QKeySequence("Escape"), self).activated.connect(self.close)
 
-        self.talk_timer = QTimer(self, interval=150)
+        self.talk_timer = QTimer(self, interval=STEP_MS)
         self.talk_timer.timeout.connect(self.talk)
-        self.mouth_open = False
+        self.frames: list[bool] = []
 
         self.blink_timer = QTimer(self, interval=4000)
         self.blink_timer.timeout.connect(self.blink)
@@ -90,8 +111,8 @@ class Pet(QWidget):
         self.avatar.setPixmap(self.images["idle"] if pixmap.isNull() else pixmap)
 
     def talk(self) -> None:
-        self.mouth_open = not self.mouth_open
-        self.show_image("talk" if self.mouth_open else "idle")
+        opened = self.frames.pop(0) if self.frames else False
+        self.show_image("talk" if opened else "idle")
 
     def blink(self) -> None:
         if self.worker is None:
@@ -113,12 +134,15 @@ class Pet(QWidget):
         self.worker = Worker(text)
         self.worker.piece.connect(self.add_piece)
         self.worker.failed.connect(self.show_text)
+        self.worker.speaking.connect(self.start_talking)
         self.worker.finished.connect(self.done)
         self.worker.start()
 
+    def start_talking(self, frames: list[bool]) -> None:
+        self.frames = frames
+        self.talk_timer.start()
+
     def add_piece(self, piece: str) -> None:
-        if not self.talk_timer.isActive():
-            self.talk_timer.start()
         self.reply += piece
         self.show_text(self.reply)
 
@@ -131,15 +155,17 @@ class Pet(QWidget):
         self.worker = None
         self.show_image("idle")
 
-    def mousePressEvent(self, event: QMouseEvent) -> None:
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.windowHandle().startSystemMove()
-
     def closeEvent(self, event: QCloseEvent) -> None:
         self.hide()
         if self.worker is not None:
+            self.worker.requestInterruption()
+            sd.stop()
             self.worker.wait()
         event.accept()
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.windowHandle().startSystemMove()
 
 
 def run() -> None:

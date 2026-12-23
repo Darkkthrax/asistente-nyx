@@ -8,9 +8,12 @@ authors = [
 ]
 requires-python = ">=3.14"
 dependencies = [
+    "kokoro-onnx>=0.6.1",
     "ollama>=0.6.5",
     "psutil>=7.2.2",
     "pyside6>=6.12.1",
+    "sounddevice>=0.5.6",
+    "soundfile>=0.14.0",
 ]
 
 [dependency-groups]
@@ -29,3 +32,7 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 
 [tool.mypy]
 strict = true
+
+[[tool.mypy.overrides]]
+module = ["sounddevice"]
+ignore_missing_imports = true

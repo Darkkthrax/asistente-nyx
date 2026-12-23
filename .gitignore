@@ -12,7 +12,8 @@ __pycache__/
 .ruff_cache/
 
 # Datos locales
-data/
+data/*
+!data/.gitkeep
 *.db
 *.sqlite
 *.sqlite3
@@ -28,5 +29,8 @@ dist/
 Thumbs.db
 .DS_Store
 
-# Imágenes modelo
-assets/model/*.png
+# Recursos de modelo
+assets/model/*
+!assets/model/.gitkeep
+assets/voice/*
+!assets/voice/.gitkeep
