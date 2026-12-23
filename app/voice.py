@@ -19,7 +19,7 @@ def _model() -> Kokoro:
 
 def synthesize(text: str) -> tuple[Any, int] | None:
     """Convierte texto en audio. Devuelve None si no hay nada que leer."""
-    clean = re.sub(r"[*_`#«»]", "", text).strip()
+    clean = re.sub(r"[*_`#«»⏰]", "", text).strip()
     if not clean:
         return None
     samples, rate = _model().create(clean, voice=VOICE, speed=1.0, lang=LANG)

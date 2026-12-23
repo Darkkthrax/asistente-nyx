@@ -1,4 +1,5 @@
 import sys
+import time
 from pathlib import Path
 
 import sounddevice as sd
@@ -6,6 +7,7 @@ from llm import ask
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QCloseEvent, QKeySequence, QMouseEvent, QPixmap, QShortcut
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QVBoxLayout, QWidget
+from tools import TIMERS
 from voice import STEP_MS, mouth_frames, sentences, synthesize
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets" / "model"
@@ -17,14 +19,15 @@ class Worker(QThread):
     failed = Signal(str)
     speaking = Signal(list)
 
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str, announcement: bool = False) -> None:
         super().__init__()
         self.text = text
+        self.announcement = announcement  # se dice tal cual, sin pasar por el modelo
 
     def run(self) -> None:
         reply = ""
         try:
-            for piece in ask(self.text):
+            for piece in [self.text] if self.announcement else ask(self.text):
                 reply += piece
                 self.piece.emit(piece)
         except Exception as error:
@@ -77,10 +80,17 @@ class Pet(QWidget):
         self.entry.setPlaceholderText("Escribe y presiona Enter (Esc para salir)")
         self.entry.returnPressed.connect(self.send)
 
+        self.countdown = QLabel()
+        self.countdown.setStyleSheet(
+            "background: #222; color: white; border-radius: 6px; padding: 4px 8px;"
+        )
+        self.countdown.hide()
+
         layout = QVBoxLayout(self)
         layout.addStretch()
         layout.addWidget(self.bubble)
         layout.addWidget(self.avatar)
+        layout.addWidget(self.countdown, alignment=Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.entry)
         self.setFixedSize(320, 560)
         QShortcut(QKeySequence("Escape"), self).activated.connect(self.close)
@@ -93,7 +103,26 @@ class Pet(QWidget):
         self.blink_timer.timeout.connect(self.blink)
         self.blink_timer.start()
 
+        self.timer_check = QTimer(self, interval=500)
+        self.timer_check.timeout.connect(self.check_timers)
+        self.timer_check.start()
+
         self.show_image("idle")
+
+    def check_timers(self) -> None:
+        now = time.monotonic()
+        if self.worker is None:
+            for item in sorted(TIMERS):
+                if item[0] <= now:
+                    TIMERS.remove(item)
+                    self.start_worker(f"⏰ {item[1]}", announcement=True)
+                    break
+        lines = []
+        for end, message in sorted(TIMERS):
+            minutes, seconds = divmod(max(0, round(end - now)), 60)
+            lines.append(f"⏳ {minutes:02d}:{seconds:02d}  {message[:25]}")
+        self.countdown.setText("\n".join(lines))
+        self.countdown.setVisible(bool(lines))
 
     def _load(self, name: str) -> QPixmap:
         pixmap = QPixmap(str(ASSETS / f"{name}.png"))
@@ -128,10 +157,13 @@ class Pet(QWidget):
         if not text or self.worker is not None:
             return
         self.entry.clear()
+        self.start_worker(text)
+
+    def start_worker(self, text: str, announcement: bool = False) -> None:
         self.reply = ""
         self.bubble.hide()
         self.show_image("thinking")
-        self.worker = Worker(text)
+        self.worker = Worker(text, announcement)
         self.worker.piece.connect(self.add_piece)
         self.worker.failed.connect(self.show_text)
         self.worker.speaking.connect(self.start_talking)

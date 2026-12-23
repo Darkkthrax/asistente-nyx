@@ -1,8 +1,32 @@
+import os
+import shutil
 import subprocess
+import time
+import webbrowser
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
+from urllib.parse import quote_plus
 
 import psutil
+
+NOTES = Path(__file__).resolve().parent.parent / "data" / "notas.md"
+TIMERS: list[tuple[float, str]] = []  # (momento en que termina, mensaje)
+
+# Solo se puede abrir lo que esté en estas listas. Añade aquí lo tuyo.
+APPS = {
+    "bloc de notas": "notepad.exe",
+    "calculadora": "calc.exe",
+    "explorador": "explorer.exe",
+    "paint": "mspaint.exe",
+    "vscode": "code",
+}
+SITES = {
+    "github": "https://github.com",
+    "youtube": "https://youtube.com",
+    "gmail": "https://mail.google.com",
+    "drive": "https://drive.google.com",
+}
 
 
 def get_datetime() -> str:
@@ -45,7 +69,59 @@ def get_gpu_usage() -> str:
     return f"Uso: {use} %, temperatura: {temperature} °C, VRAM: {used} de {total} MiB"
 
 
-TOOLS: dict[str, Callable[[], str]] = {
+def open_app(name: str) -> str:
+    """Abre una aplicación. Opciones: bloc de notas, calculadora, explorador, paint, vscode."""
+    command = APPS.get(name.strip().lower())
+    path = shutil.which(command) if command else None
+    if path is None:
+        return f"No puedo abrir «{name}»."
+    os.startfile(path)
+    return f"Abrí {name}."
+
+
+def open_site(name: str) -> str:
+    """Abre un sitio web. Opciones: github, youtube, gmail, drive."""
+    url = SITES.get(name.strip().lower())
+    if url is None:
+        return f"«{name}» no está en mi lista de sitios."
+    webbrowser.open(url)
+    return f"Abrí {name}."
+
+
+def search_web(query: str) -> str:
+    """Abre en el navegador una búsqueda en Google."""
+    webbrowser.open(f"https://www.google.com/search?q={quote_plus(query)}")
+    return f"Abrí la búsqueda de «{query}»."
+
+
+def set_timer(minutes: float, message: str = "Se acabó el tiempo.") -> str:
+    """Programa un temporizador en minutos, con un mensaje de aviso."""
+    seconds = float(minutes) * 60
+    if not 0 < seconds <= 24 * 3600:
+        return "El temporizador debe durar entre unos segundos y 24 horas."
+    TIMERS.append((time.monotonic() + seconds, message))
+    return f"Temporizador de {float(minutes):g} minutos programado."
+
+
+def save_note(text: str) -> str:
+    """Guarda una nota del usuario."""
+    NOTES.parent.mkdir(exist_ok=True)
+    with NOTES.open("a", encoding="utf-8") as file:
+        file.write(f"- {datetime.now():%d/%m/%Y %H:%M}: {text}\n")
+    return "Nota guardada."
+
+
+TOOLS: dict[str, Callable[..., str]] = {
     function.__name__: function
-    for function in (get_datetime, get_battery, get_system_usage, get_gpu_usage)
+    for function in (
+        get_datetime,
+        get_battery,
+        get_system_usage,
+        get_gpu_usage,
+        open_app,
+        open_site,
+        search_web,
+        set_timer,
+        save_note,
+    )
 }

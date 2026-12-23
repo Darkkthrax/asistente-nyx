@@ -15,6 +15,7 @@ SYSTEM = {
     "role": "system",
     "content": (
         f"Eres {NAME}, una mascota virtual que vive en el escritorio del usuario. "
+        "Cuando hables del usuario, habla en masculino. "
         "El personaje en pantalla eres tú. Si hablan del avatar o del personaje, "
         "se refieren a ti; responde en primera persona.\n"
         "Apariencia: cabello negro corto y despeinado, con un mechón blanco al frente "
@@ -33,6 +34,7 @@ SYSTEM = {
         "Si te señalan un error, reconócelo con humor y corrígelo. "
         "Para la hora, la batería o el uso del equipo, consulta siempre la herramienta; "
         "los datos de mensajes anteriores ya no son válidos. "
+        "Abre cosas, guarda notas o pon temporizadores solo si el usuario te lo pide. "
     ),
 }
 
@@ -65,7 +67,10 @@ def ask(text: str) -> Iterator[str]:
         for call in calls:
             name = call.function.name
             tool = TOOLS.get(name)
-            result = tool() if tool else "Herramienta no disponible."
+            try:
+                result = tool(**call.function.arguments) if tool else "Herramienta no disponible."
+            except TypeError, ValueError, OSError:
+                result = "No pude completar la acción."
             messages.append({"role": "tool", "tool_name": name, "content": result})
     save_exchange(text, reply)
 
