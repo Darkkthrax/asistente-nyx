@@ -1,5 +1,6 @@
 import sys
 import time
+from contextlib import closing
 from pathlib import Path
 
 import sounddevice as sd
@@ -27,9 +28,16 @@ class Worker(QThread):
     def run(self) -> None:
         reply = ""
         try:
-            for piece in [self.text] if self.announcement else ask(self.text):
-                reply += piece
-                self.piece.emit(piece)
+            if self.announcement:
+                reply = self.text
+                self.piece.emit(reply)
+            else:
+                with closing(ask(self.text)) as pieces:
+                    for piece in pieces:
+                        if self.isInterruptionRequested():
+                            return
+                        reply += piece
+                        self.piece.emit(piece)
         except Exception as error:
             self.failed.emit(str(error))
             return
@@ -40,14 +48,22 @@ class Worker(QThread):
 
     def speak(self, text: str) -> None:
         for sentence in sentences(text):
-            audio = synthesize(sentence)  # se prepara mientras suena la anterior
-            sd.wait()
             if self.isInterruptionRequested():
                 return
-            if audio is not None:
-                self.speaking.emit(mouth_frames(*audio))
-                sd.play(*audio)
-        sd.wait()
+            audio = synthesize(sentence)
+            if audio is None or self.isInterruptionRequested():
+                continue
+            self.speaking.emit(mouth_frames(*audio))
+            sd.play(*audio)
+            self.wait_audio()
+
+    def wait_audio(self) -> None:
+        # Solo este hilo toca sounddevice, así no hay carreras con la interfaz.
+        while sd.get_stream().active:
+            if self.isInterruptionRequested():
+                sd.stop()
+                return
+            self.msleep(30)
 
 
 class Pet(QWidget):
@@ -63,6 +79,7 @@ class Pet(QWidget):
 
         self.images = {name: self._load(name) for name in ("idle", "talk", "blink", "thinking")}
         self.worker: Worker | None = None
+        self.pending: str | None = None  # mensaje que espera a que el worker termine
         self.reply = ""
 
         self.bubble = QLabel()
@@ -154,10 +171,18 @@ class Pet(QWidget):
 
     def send(self) -> None:
         text = self.entry.text().strip()
-        if not text or self.worker is not None:
+        if not text:
             return
         self.entry.clear()
-        self.start_worker(text)
+        if self.worker is None:
+            self.start_worker(text)
+        else:
+            self.pending = text  # si llegan varios, gana el último
+            self.worker.requestInterruption()
+            self.talk_timer.stop()
+            self.frames = []
+            self.bubble.hide()
+            self.show_image("thinking")
 
     def start_worker(self, text: str, announcement: bool = False) -> None:
         self.reply = ""
@@ -171,27 +196,39 @@ class Pet(QWidget):
         self.worker.start()
 
     def start_talking(self, frames: list[bool]) -> None:
+        if self.pending is not None:  # señal atrasada de la respuesta cortada
+            return
         self.frames = frames
         self.talk_timer.start()
 
     def add_piece(self, piece: str) -> None:
+        if self.pending is not None:
+            return
         self.reply += piece
         self.show_text(self.reply)
 
     def show_text(self, text: str) -> None:
+        if self.pending is not None:
+            return
         self.bubble.setText(text)
         self.bubble.show()
 
     def done(self) -> None:
         self.talk_timer.stop()
+        self.frames = []
+        if self.worker is not None:
+            self.worker.wait()  # no soltar el QThread antes de que salga del todo
         self.worker = None
         self.show_image("idle")
+        if self.pending is not None:
+            text, self.pending = self.pending, None
+            self.start_worker(text)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self.hide()
+        self.pending = None
         if self.worker is not None:
             self.worker.requestInterruption()
-            sd.stop()
             self.worker.wait()
         event.accept()
 

@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Generator
 from typing import Any
 
 from memory import load_recent, save_exchange
@@ -27,7 +27,7 @@ SYSTEM = {
         "Si no sabes algo, lo dices.\n"
         f"Funcionas con el modelo {MODEL}, en el PC del usuario. "
         "Los mensajes anteriores son tu memoria. No puedes ver la pantalla. "
-        "Escribe horas y cifras con números, tal como las entregan las herramientas."
+        "Escribe horas y cifras con números, tal como las entregan las herramientas. "
         "Responde en español, en pocas frases. "
         "Tu voz tiene acento japonés y puedes bromear con ello si viene al caso. "
         "Aun así, escribe siempre en español correcto, sin imitar el acento. "
@@ -41,7 +41,7 @@ SYSTEM = {
 OPTIONS = {"temperature": 0.7, "top_p": 0.8, "presence_penalty": 1.5, "num_predict": 400}
 
 
-def ask(text: str) -> Iterator[str]:
+def ask(text: str) -> Generator[str]:
     messages: list[Any] = [SYSTEM, *load_recent(), {"role": "user", "content": text}]
     reply = ""
     for _ in range(3):
@@ -59,7 +59,11 @@ def ask(text: str) -> Iterator[str]:
             content += piece
             calls.extend(chunk.message.tool_calls or [])
             if piece:
-                yield piece
+                try:
+                    yield piece
+                except GeneratorExit:  # interrumpe la ejecución con otro comando
+                    save_exchange(text, reply + content)
+                    raise
         reply += content
         if not calls:
             break
