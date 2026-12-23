@@ -27,3 +27,6 @@ dist/
 # Sistema operativo
 Thumbs.db
 .DS_Store
+
+# Imágenes modelo
+assets/model/*.png
