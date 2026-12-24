@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import quote_plus
 
 import psutil
+from media import change_volume, control_media, control_mute, set_volume
 from steam import open_game
 
 # Solo se pueden abrir las aplicaciones lo que estén en este JSON.
@@ -135,6 +136,10 @@ TOOLS: dict[str, Callable[..., str]] = {
         search_web,
         search_youtube,
         open_game,
+        control_media,
+        change_volume,
+        set_volume,
+        control_mute,
         set_timer,
         save_note,
     )

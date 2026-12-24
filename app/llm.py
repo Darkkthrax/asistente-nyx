@@ -1,6 +1,7 @@
 from collections.abc import Generator
 from typing import Any
 
+from media import quick_command
 from memory import load_recent, save_exchange
 from ollama import chat
 from tools import TOOLS
@@ -35,6 +36,9 @@ SYSTEM = {
         "Para la hora, la batería o el uso del equipo, consulta siempre la herramienta; "
         "los datos de mensajes anteriores ya no son válidos. "
         "Abre cosas, guarda notas o pon temporizadores solo si el usuario te lo pide. "
+        "Cada vez que te pidan una acción (volumen, música, abrir o buscar), llama la "
+        "herramienta, aunque ya lo hayas hecho antes. Nunca digas que la hiciste sin "
+        "haberla llamado; responde según lo que devuelva. "
     ),
 }
 
@@ -42,6 +46,15 @@ OPTIONS = {"temperature": 0.7, "top_p": 0.8, "presence_penalty": 1.5, "num_predi
 
 
 def ask(text: str) -> Generator[str]:
+    try:
+        direct = quick_command(text)
+    except OSError:
+        direct = "No pude completar la acción."
+    if direct is not None:
+        print(f"[directo] {text!r} -> {direct}")
+        save_exchange(text, direct)
+        yield direct
+        return
     messages: list[Any] = [SYSTEM, *load_recent(), {"role": "user", "content": text}]
     reply = ""
     for _ in range(3):
@@ -61,7 +74,7 @@ def ask(text: str) -> Generator[str]:
             if piece:
                 try:
                     yield piece
-                except GeneratorExit:  # interrumpe la ejecución con otro comando
+                except GeneratorExit:  # interrumpido: se guarda lo que alcanzó a decir
                     save_exchange(text, reply + content)
                     raise
         reply += content
@@ -75,6 +88,7 @@ def ask(text: str) -> Generator[str]:
                 result = tool(**call.function.arguments) if tool else "Herramienta no disponible."
             except TypeError, ValueError, OSError:
                 result = "No pude completar la acción."
+            print(f"[herramienta] {name}({dict(call.function.arguments)}) -> {result}")
             messages.append({"role": "tool", "tool_name": name, "content": result})
     save_exchange(text, reply)
 
