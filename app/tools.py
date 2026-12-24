@@ -12,6 +12,7 @@ from urllib.parse import quote_plus
 import psutil
 from media import change_volume, control_media, control_mute, set_volume
 from steam import open_game
+from youtube import play_artist, play_youtube
 
 # Solo se pueden abrir las aplicaciones lo que estén en este JSON.
 APPS_FILE = Path(__file__).resolve().parent.parent / "apps.json"
@@ -135,6 +136,8 @@ TOOLS: dict[str, Callable[..., str]] = {
         open_site,
         search_web,
         search_youtube,
+        play_youtube,
+        play_artist,
         open_game,
         control_media,
         change_volume,

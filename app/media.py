@@ -18,6 +18,7 @@ from winrt.windows.media.control import (
 from winrt.windows.media.control import (
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
 )
+from youtube import play_youtube
 
 VOLUME_STEP = 10  # puntos por orden si no se dice cuántos
 
@@ -176,6 +177,7 @@ _UNMUTE = (
     rf"(?:(?:desmutea|desmutear){_DEVICE}|quita(?:le)? el silencio{_DEVICE}"
     r"|activa(?:r)? el (?:sonido|volumen|audio))"
 )
+_ALBUM = r"(?:pon|ponme|reproduce) (?:el )?(album .+)"
 COMMANDS: list[tuple[str, str]] = [
     (r"(?:sube|subir|subele|aumenta)(?: (?:el |al )?volumen)?", "subir"),
     (r"(?:baja|bajar|bajale|disminuye)(?: (?:el |al )?volumen)?", "bajar"),
@@ -192,6 +194,8 @@ def quick_command(text: str) -> str | None:
     plain = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
     plain = " ".join(re.findall(r"[a-z0-9]+", plain))
     plain = re.sub(r"^(?:nyx|nix|niks) | por favor$| un poco$", "", plain)
+    if match := re.fullmatch(_ALBUM, plain):
+        return play_youtube(match[1])
     if match := re.fullmatch(_SET_VOLUME, plain):
         return set_volume(int(match[1]))
     if match := re.fullmatch(_CHANGE_VOLUME, plain):

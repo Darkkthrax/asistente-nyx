@@ -1,5 +1,6 @@
 import ctypes
 import sys
+import threading
 import time
 from contextlib import closing
 from ctypes import wintypes
@@ -46,6 +47,7 @@ class Worker(QThread):
         super().__init__()
         self.text = text
         self.announcement = announcement  # se dice tal cual, sin pasar por el modelo
+        self.silenced = threading.Event()  # calla la voz sin cortar el texto
 
     def run(self) -> None:
         reply = ""
@@ -68,12 +70,15 @@ class Worker(QThread):
         except Exception as error:
             print(f"Error de voz: {error}")
 
+    def stop_voice(self) -> bool:
+        return self.isInterruptionRequested() or self.silenced.is_set()
+
     def speak(self, text: str) -> None:
         for sentence in sentences(text):
-            if self.isInterruptionRequested():
+            if self.stop_voice():
                 return
             audio = synthesize(sentence)
-            if audio is None or self.isInterruptionRequested():
+            if audio is None or self.stop_voice():
                 continue
             self.speaking.emit(mouth_frames(*audio))
             sd.play(*audio)
@@ -82,7 +87,7 @@ class Worker(QThread):
     def wait_audio(self) -> None:
         # Solo este hilo toca sounddevice, así no hay carreras con la interfaz.
         while sd.get_stream().active:
-            if self.isInterruptionRequested():
+            if self.stop_voice():
                 sd.stop()
                 return
             self.msleep(30)
@@ -144,6 +149,15 @@ class Pet(QWidget):
         self.mic.setToolTip("Iniciar o detener el micrófono (Ctrl+Alt+Espacio)")
         self.mic.clicked.connect(self.toggle_mic)
 
+        self.hush_button = QPushButton("✋")
+        self.hush_button.setToolTip("Cortar lo que está diciendo")
+        self.hush_button.clicked.connect(self.hush)
+
+        self.voice_button = QPushButton("🔊")
+        self.voice_button.setToolTip("Activar o desactivar la voz")
+        self.voice_button.setCheckable(True)  # presionado = sin voz
+        self.voice_button.toggled.connect(self.toggle_voice)
+
         self.countdown = QLabel()
         self.countdown.setStyleSheet(
             "background: #222; color: white; border-radius: 6px; padding: 4px 8px;"
@@ -155,9 +169,11 @@ class Pet(QWidget):
         layout.addWidget(self.bubble)
         layout.addWidget(self.avatar)
         layout.addWidget(self.countdown, alignment=Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.entry)
         row = QHBoxLayout()
-        row.addWidget(self.entry)
         row.addWidget(self.mic)
+        row.addWidget(self.hush_button)
+        row.addWidget(self.voice_button)
         layout.addLayout(row)
         self.setFixedSize(320, 560)
         QShortcut(QKeySequence("Escape"), self).activated.connect(self.close)
@@ -276,6 +292,20 @@ class Pet(QWidget):
         self.frames = []
         self.bubble.hide()
 
+    def hush(self) -> None:
+        if self.worker is None:
+            return
+        self.worker.silenced.set()
+        if self.talk_timer.isActive():
+            self.talk_timer.stop()
+            self.frames = []
+            self.show_image("idle")
+
+    def toggle_voice(self, off: bool) -> None:
+        self.voice_button.setText("🔇" if off else "🔊")
+        if off:
+            self.hush()
+
     def status(self, message: str) -> None:
         # Avisos del micrófono: se muestran aunque haya una respuesta cortándose
         self.bubble.setText(message)
@@ -326,6 +356,8 @@ class Pet(QWidget):
         self.bubble.hide()
         self.show_image("thinking")
         self.worker = Worker(text, announcement)
+        if self.voice_button.isChecked():
+            self.worker.silenced.set()
         self.worker.piece.connect(self.add_piece)
         self.worker.failed.connect(self.show_text)
         self.worker.speaking.connect(self.start_talking)
@@ -338,7 +370,8 @@ class Pet(QWidget):
         return self.pending is not None or self.recorder.recording
 
     def start_talking(self, frames: list[bool]) -> None:
-        if self.muted():  # señal atrasada de la respuesta cortada
+        # señal atrasada de una respuesta cortada o silenciada
+        if self.muted() or (self.worker is not None and self.worker.silenced.is_set()):
             return
         self.frames = frames
         self.talk_timer.start()
