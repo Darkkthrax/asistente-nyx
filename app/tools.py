@@ -10,6 +10,15 @@ from pathlib import Path
 from urllib.parse import quote_plus
 
 import psutil
+from actions import (
+    _desktop,
+    close_program,
+    delete_office_file,
+    empty_recycle_bin,
+    list_office_files,
+    move_office_file,
+    power_action,
+)
 from media import change_volume, control_media, control_mute, set_volume
 from steam import open_game
 from youtube import play_artist, play_youtube
@@ -20,7 +29,7 @@ APPS: dict[str, str] = (
     json.loads(APPS_FILE.read_text(encoding="utf-8")) if APPS_FILE.exists() else {}
 )
 
-NOTES = Path(__file__).resolve().parent.parent / "data" / "notas.md"
+NOTES = _desktop() / "Nyx_office" / "notas.md"
 TIMERS: list[tuple[float, str]] = []  # (momento en que termina, mensaje)
 
 
@@ -145,5 +154,11 @@ TOOLS: dict[str, Callable[..., str]] = {
         control_mute,
         set_timer,
         save_note,
+        close_program,
+        delete_office_file,
+        empty_recycle_bin,
+        list_office_files,
+        move_office_file,
+        power_action,
     )
 }

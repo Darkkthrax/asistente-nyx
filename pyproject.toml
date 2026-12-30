@@ -17,6 +17,7 @@ dependencies = [
     "pycaw>=20260927",
     "pyside6>=6.12.1",
     "python-dotenv>=1.2.4",
+    "send2trash>=2.2.0",
     "sounddevice>=0.5.6",
     "soundfile>=0.14.0",
     "winrt-runtime>=4.2.1",
@@ -51,4 +52,8 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = ["pycaw", "pycaw.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["send2trash"]
 ignore_missing_imports = true

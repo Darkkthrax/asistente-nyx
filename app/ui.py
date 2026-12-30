@@ -7,6 +7,7 @@ from ctypes import wintypes
 from pathlib import Path
 from typing import Any
 
+import actions
 import numpy as np
 import sounddevice as sd
 from llm import ask
@@ -121,7 +122,7 @@ class Pet(QWidget):
 
         self.images = {name: self._load(name) for name in ("idle", "talk", "blink", "thinking")}
         self.worker: Worker | None = None
-        self.pending: str | None = None  # mensaje que espera a que el worker termine
+        self.pending: tuple[str, bool] | None = None  # (mensaje, es_anuncio)
         self.reply = ""
 
         self.bubble = QLabel()
@@ -164,11 +165,36 @@ class Pet(QWidget):
         )
         self.countdown.hide()
 
+        # Confirmación de acciones delicadas: solo estos botones las ejecutan
+        self.action: actions.Pending | None = None
+        self.run_at: float | None = None  # fin de la cuenta regresiva
+        self.question = QLabel()
+        self.question.setWordWrap(True)
+        self.question.setTextFormat(Qt.TextFormat.PlainText)
+        self.question.setStyleSheet(
+            "background: #222; color: white; border-radius: 6px; padding: 6px;"
+        )
+        self.yes = QPushButton("Sí")
+        self.yes.clicked.connect(self.accept_action)
+        self.no = QPushButton("No")
+        self.no.clicked.connect(self.cancel_action)
+        self.confirm_box = QWidget()
+        confirm_layout = QVBoxLayout(self.confirm_box)
+        confirm_layout.setContentsMargins(0, 0, 0, 0)
+        confirm_layout.addWidget(self.question)
+        answers = QHBoxLayout()
+        for button in (self.yes, self.no):
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            answers.addWidget(button)
+        confirm_layout.addLayout(answers)
+        self.confirm_box.hide()
+
         layout = QVBoxLayout(self)
         layout.addStretch()
         layout.addWidget(self.bubble)
         layout.addWidget(self.avatar)
         layout.addWidget(self.countdown, alignment=Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.confirm_box)
         layout.addWidget(self.entry)
         row = QHBoxLayout()
         row.addWidget(self.mic)
@@ -225,7 +251,61 @@ class Pet(QWidget):
                 return True, 0
         return super().nativeEvent(eventType, message)
 
+    def check_action(self) -> None:
+        if self.run_at is not None and self.action is not None:
+            left = round(self.run_at - time.monotonic())
+            if left > 0:
+                self.question.setText(f"{self.action.description} en {left} s")
+            else:
+                self.execute_action()
+            return
+        self.action = actions.pending()
+        if self.action is None:
+            self.confirm_box.hide()
+            return
+        self.question.setText(f"¿{self.action.description}?")
+        self.yes.show()
+        self.no.setText("No")
+        self.confirm_box.show()
+
+    def accept_action(self) -> None:
+        # Solo se acepta lo que está escrito en pantalla y sigue vigente
+        if self.action is None or actions.pending() is not self.action:
+            return
+        if self.action.delay:
+            self.run_at = time.monotonic() + self.action.delay
+            self.yes.hide()
+            self.no.setText("Cancelar")
+            self.check_action()
+            self.announce(f"Tienes {self.action.delay} segundos para cancelar.")
+        else:
+            self.execute_action()
+
+    def execute_action(self) -> None:
+        action = self.action
+        if action is None:
+            return
+        self.reject_action()
+        try:
+            result = action.run()
+        except Exception as error:
+            result = f"No pude completar la acción: {error}"
+        print(f"[confirmado] {action.description} -> {result}")
+        self.announce(result)
+
+    def reject_action(self) -> None:
+        if self.action is not None:
+            actions.discard(self.action)
+        self.action = None
+        self.run_at = None
+        self.confirm_box.hide()
+
+    def cancel_action(self) -> None:
+        self.reject_action()
+        self.announce("Cancelado, no hice nada.")
+
     def check_timers(self) -> None:
+        self.check_action()
         now = time.monotonic()
         if self.worker is None and not self.recorder.recording:
             for item in sorted(TIMERS):
@@ -277,13 +357,20 @@ class Pet(QWidget):
             self.stop_recording()
         self.submit(text)
 
-    def submit(self, text: str) -> None:
+    def submit(self, text: str, announcement: bool = False) -> None:
         if self.worker is None:
-            self.start_worker(text)
+            self.start_worker(text, announcement)
         else:
-            self.pending = text  # si llegan varios, gana el último
+            self.pending = (text, announcement)  # si llegan varios, gana el último
             self.interrupt()
             self.show_image("thinking")
+
+    def announce(self, message: str) -> None:
+        """Corta lo que esté diciendo y dice el mensaje nuevo."""
+        if self.recorder.recording:  # no hablar encima del micrófono
+            self.status(message)
+            return
+        self.submit(message, announcement=True)
 
     def interrupt(self) -> None:
         if self.worker is not None:
@@ -396,8 +483,9 @@ class Pet(QWidget):
         self.worker = None
         self.show_image("idle")
         if self.pending is not None:
-            text, self.pending = self.pending, None
-            self.start_worker(text)
+            text, announcement = self.pending
+            self.pending = None
+            self.start_worker(text, announcement)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         ctypes.windll.user32.UnregisterHotKey(int(self.winId()), HOTKEY_ID)
